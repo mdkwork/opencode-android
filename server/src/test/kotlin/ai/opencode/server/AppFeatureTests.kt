@@ -88,6 +88,22 @@ class AppFeatureTests {
         }
     }
 
+    /** A remote link pasted through Local Pair is still redeemed at its own address, not dropped. */
+    @Test
+    fun remoteLinkStaysRemoteWhenLocalPairingAsked() {
+        val remote = OpenCodePairingLink.decode("https://box.opentunnel.xyz:4443/auth/connect/Ab3_x-9Q")!!
+        assertEquals("https://box.opentunnel.xyz:4443", remote.origin)
+        assertFalse(remote.isLoopback)
+        assertFalse(remote.prefersLocal)
+        assertEquals(listOf("https://box.opentunnel.xyz:4443"), remote.redeemOrigins(local = true))
+        assertEquals("https://box.opentunnel.xyz:4443", remote.server(local = true).url)
+
+        val mixed = OpenCodePairingLink.decode("""{"code":"abc","urls":["http://127.0.0.1:4096","https://box.opentunnel.xyz"]}""")!!
+        assertTrue(mixed.prefersLocal)
+        assertEquals(listOf("http://127.0.0.1:4096"), mixed.redeemOrigins(local = true))
+        assertEquals(listOf("https://box.opentunnel.xyz"), mixed.redeemOrigins(local = false))
+    }
+
     @Test
     fun rejectsMalformedPairingLinks() {
         for (link in listOf(

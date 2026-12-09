@@ -15,6 +15,14 @@
     <string name="app_connection_intro_returning">Pick up where you left off, or pair another computer.</string>
     <string name="app_connection_enter_manually">Enter a Server Manually</string>
     <string name="app_connection_scan_pairing_code">Scan Pairing Code</string>
+    <string name="app_connection_local_pair">Local Pair (same device)</string>
+
+    <!-- Local Pair (a server on this same device, such as Termux) -->
+    <string name="app_local_pair_title">Local Pair</string>
+    <string name="app_local_pair_message">Open Termux and run `opencode pair`.\nThen enter or scan the code it prints.\n\nIf the app cannot reach the service, run `opencode service set hostname 0.0.0.0` in Termux before `opencode pair`.</string>
+    <string name="app_local_pair_scan">Scan Code</string>
+    <string name="app_local_pair_paste">Paste Code</string>
+    <string name="app_local_pair_not_found">No opencode service found on this device. Open Termux, run `opencode pair`, then try again.</string>
 
     <!-- Saved servers -->
     <string name="app_servers_connecting_description">Connecting</string>

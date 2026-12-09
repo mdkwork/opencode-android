@@ -582,12 +582,23 @@ class AppFeatureTests {
     }
 
     @Test
-    fun loopbackPairingLinkFailsWithoutSpendingTheCode() = runTest {
-        val store = store(shared.appState())
+    fun loopbackPairingLinkPairsOnThisDevice() = runTest {
+        val redeemed = Locked<OpenCodePairingLink?>(null)
+        val store = store(
+            shared.appState(),
+            OpenCodeClient.testValue.copy(
+                redeemPairing = { link ->
+                    redeemed.set(link)
+                    throw OpenCodeClientError("stop here")
+                },
+            ),
+        )
         store.exhaustive = false
-        store.send(AppFeature.Action.PairingCodeScanned("http://127.0.0.1:4096/auth/connect/abc"))
-        assertEquals(true, store.state.errorMessage?.contains("only listens on localhost"))
-        assertEquals(false, store.state.errorMessage?.contains("`"))
+        store.send(AppFeature.Action.PairingCodeScanned("http://127.0.0.1:4096/auth/connect/abc")) {
+            it.copy(connection = AppFeature.State.Connection.Pairing, connectionGeneration = 1)
+        }
+        assertEquals("http://127.0.0.1:4096", redeemed.value?.origin)
+        assertEquals(listOf("http://127.0.0.1:4096"), redeemed.value?.candidateOrigins)
         effects.skipInFlightEffects()
     }
 

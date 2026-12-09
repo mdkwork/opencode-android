@@ -82,7 +82,7 @@ private fun AppFeature.resonanceRequest(
                 AppFeature.FailureContext.Phase.Pair -> {
                     val link = state.resonance.retryLink
                         ?: return Reduced(state, Effect.send(AppFeature.Action.Resonance(ResonanceFeature.Action.ScanTapped)))
-                    redeem(link, state)
+                    redeem(link, state, local = link.prefersLocal)
                 }
                 AppFeature.FailureContext.Phase.Connect, AppFeature.FailureContext.Phase.LoadSessions ->
                     selectServer(state.server, state, pairing = state.resonanceRetryArrival)

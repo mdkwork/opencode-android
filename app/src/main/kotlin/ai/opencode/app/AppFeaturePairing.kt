@@ -10,7 +10,6 @@ import ai.opencode.core.store.Effect
 import ai.opencode.core.store.Reduced
 import ai.opencode.core.store.cancellable
 import ai.opencode.core.strings.localized
-import ai.opencode.core.ui.ThisDevice
 import ai.opencode.feature.drawer.HomeFeature
 import ai.opencode.feature.drawer.notices.AccessibilityAnnouncer
 import ai.opencode.server.LocalNetworkPermission
@@ -67,8 +66,11 @@ internal fun landPairing(arrival: PairingArrival?, server: OpenCodeServer, asked
     }
 }
 
-/** A pasted or scanned code, as a target to redeem, or as the reason it isn't one. */
-internal fun validatePairing(text: String): Result<OpenCodePairingLink> {
+/**
+ * A pasted or scanned code, as a target to redeem, or as the reason it isn't one.
+ * Loopback-only codes are accepted as same-device local pairing (Termux on this phone).
+ */
+internal fun validatePairing(text: String, local: Boolean = false): Result<OpenCodePairingLink> {
     val link = OpenCodePairingLink.decodeCopied(text)
     if (link == null) {
         // A code with one address the app can't use names it, rather than "isn't a pairing code".
@@ -76,10 +78,8 @@ internal fun validatePairing(text: String): Result<OpenCodePairingLink> {
             ?: return Result.failure(OpenCodeClientError(invalidPairingCodeMessage))
         return Result.failure(OpenCodeClientError(unusableAddressMessage(unusable)))
     }
-    // `opencode pair` reports whatever the service is bound to. If that's only loopback, no
-    // amount of retrying will help — say so precisely.
-    if (link.isLoopback) return Result.failure(OpenCodeClientError(loopbackPairingMessage))
-    return Result.success(link.normalizedForRedemption)
+    val useLocal = link.isLoopback || (local && link.prefersLocal)
+    return Result.success(link.normalizedForRedemption(useLocal))
 }
 
 /**
@@ -93,7 +93,7 @@ internal fun pairingProblem(message: String): String =
  * An unsolicited pairing link (an opened link, a transcript or browser tap) waits for
  * confirmation; one arriving while another waits is ignored.
  */
-internal fun requestPairing(text: String, state: AppFeature.State): Reduced<AppFeature.State, AppFeature.Action> {
+internal fun requestPairing(text: String, state: AppFeature.State, local: Boolean = false): Reduced<AppFeature.State, AppFeature.Action> {
     LaunchBloomController.completeColdLaunch()
     val pending = state.pendingPairing
     if (pending != null) {
@@ -101,7 +101,7 @@ internal fun requestPairing(text: String, state: AppFeature.State): Reduced<AppF
         AppLog.app.info { "pairing link ignored while pending id=${pending.id} ignoredCount=$count" }
         return Reduced(state.copy(ignoredPendingPairingCount = count))
     }
-    val result = validatePairing(text)
+    val result = validatePairing(text, local = local)
     val link = result.getOrNull()
     if (link == null) {
         dependency(HapticsClient).play(Haptic.error)
@@ -122,6 +122,7 @@ internal fun requestPairing(text: String, state: AppFeature.State): Reduced<AppF
 
 /** The person confirmed the waiting link: leave Home and redeem it. */
 internal fun beginPairing(link: OpenCodePairingLink, state: AppFeature.State): Reduced<AppFeature.State, AppFeature.Action> {
+    val local = link.isLoopback || (state.isLocalPairing && link.prefersLocal)
     val next = leaveHome(
         state.copy(
             pendingPairing = null,
@@ -131,17 +132,18 @@ internal fun beginPairing(link: OpenCodePairingLink, state: AppFeature.State): R
             isEditingServer = false,
             editingSavedServer = null,
             manualEntryDraft = null,
+            isLocalPairing = local,
         ),
     )
     dependency(HapticsClient).play(Haptic.tap)
-    return redeem(link, next)
+    return redeem(link, next, local = local)
 }
 
 /** Exchange a one-time pairing link for a token, then connect normally. */
-internal fun redeem(link: OpenCodePairingLink, state: AppFeature.State): Reduced<AppFeature.State, AppFeature.Action> {
-    val normalized = link.normalizedForRedemption
+internal fun redeem(link: OpenCodePairingLink, state: AppFeature.State, local: Boolean = false): Reduced<AppFeature.State, AppFeature.Action> {
+    val normalized = link.normalizedForRedemption(local)
     val generation = state.connectionGeneration + 1
-    val attempt = AppFeature.ConnectionAttempt(id = generation, server = normalized.server)
+    val attempt = AppFeature.ConnectionAttempt(id = generation, server = normalized.server(local), local = local)
     var recorded = state
     if (state.resonance.isShowing) {
         recorded = state.copy(
@@ -177,5 +179,5 @@ internal val invalidPairingCodeMessage: String
 internal fun unusableAddressMessage(unusable: OpenCodePairingLink.UnusableAddress): String =
     localized(R.string.app_pairing_unusable_address, unusable.address, unusable.reason)
 
-internal val loopbackPairingMessage: String
-    get() = localized(R.string.app_pairing_loopback, ThisDevice.casualName)
+internal val localPairNotFoundMessage: String
+    get() = localized(R.string.app_local_pair_not_found)

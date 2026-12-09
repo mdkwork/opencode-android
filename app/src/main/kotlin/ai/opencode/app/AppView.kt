@@ -219,6 +219,7 @@ private fun AppAlerts(store: StoreOf<AppFeature.State, AppFeature.Action>, shows
     val systemActionError by store.observe { it.systemActionError }
     val pairingError by store.observe { it.pairingError }
     val pendingPairing by store.observe { it.pendingPairing }
+    val showsLocalPairPrompt by store.observe { it.isLocalPairPromptShown }
     shareError?.let { ErrorAlert(stringResource(R.string.app_alert_share_failed_title), it) { store.send(AppFeature.Action.ShareErrorDismissed) } }
     notificationError?.let { ErrorAlert(stringResource(R.string.app_alert_open_session_failed_title), it) { store.send(AppFeature.Action.NotificationErrorDismissed) } }
     systemActionError?.let { ErrorAlert(stringResource(R.string.app_alert_open_session_failed_title), it) { store.send(AppFeature.Action.SystemActionErrorDismissed) } }
@@ -231,6 +232,15 @@ private fun AppAlerts(store: StoreOf<AppFeature.State, AppFeature.Action>, shows
             text = { Text(pending.message) },
             confirmButton = { TextButton(onClick = { store.send(AppFeature.Action.PairingConfirmed(pending.id)) }) { Text(stringResource(R.string.app_pairing_confirm)) } },
             dismissButton = { TextButton(onClick = { store.send(AppFeature.Action.PairingCancelled(pending.id)) }) { Text(stringResource(CoreR.string.common_cancel)) } },
+        )
+    }
+    if (showsLocalPairPrompt) {
+        OpenCodeAlertDialog(
+            onDismissRequest = { store.send(AppFeature.Action.LocalPairPromptDismissed) },
+            title = { Text(stringResource(R.string.app_local_pair_title)) },
+            text = { Text(stringResource(R.string.app_local_pair_message)) },
+            confirmButton = { TextButton(onClick = { store.send(AppFeature.Action.LocalPairScanTapped) }) { Text(stringResource(R.string.app_local_pair_scan)) } },
+            dismissButton = { TextButton(onClick = { store.send(AppFeature.Action.LocalPairPasteTapped) }) { Text(stringResource(R.string.app_local_pair_paste)) } },
         )
     }
 }
@@ -393,6 +403,13 @@ private fun PairingActionsButtons(store: StoreOf<AppFeature.State, AppFeature.Ac
                 Text(stringResource(R.string.app_connection_scan_pairing_code), style = PairingActionLabel, textAlign = TextAlign.Center)
             }
         }
+        PairingActionButton(
+            onClick = { store.send(AppFeature.Action.LocalPairTapped) },
+            enabled = progress == null,
+            container = OpenCodeSurfaces.neutralFill,
+            content = colors.text,
+            border = OpenCodeSurfaces.border,
+        ) { Text(stringResource(R.string.app_connection_local_pair), style = PairingActionLabel, textAlign = TextAlign.Center) }
     }
 }
 

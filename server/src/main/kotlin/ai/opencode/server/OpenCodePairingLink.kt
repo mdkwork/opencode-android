@@ -40,32 +40,49 @@ data class OpenCodePairingLink(
             }
         }
 
-    /**
-     * The deduplicated origins redemption will contact, omitting loopback addresses whenever
-     * a non-loopback one is present. Deduplicated by (scheme, host, effective port).
-     */
-    val redeemOrigins: List<String>
-        get() {
-            val reachable = candidateOrigins.filter { !OpenCodeServer.isLoopback(it) }
-            val candidates = reachable.ifEmpty { candidateOrigins }
-            val seen = HashSet<String>()
-            return candidates.filter { seen.add(originDedupKey(it)) }
-        }
+    /** A code with a loopback or direct address can be paired from this device. */
+    val prefersLocal: Boolean
+        get() = candidateOrigins.any { OpenCodeServer.isLoopback(it) || ConnectionRoute.of(it).isDirect }
 
-    /** A copy restricted to [redeemOrigins], so confirmation and redemption use the same list. */
-    val normalizedForRedemption: OpenCodePairingLink
-        get() {
-            val origins = redeemOrigins
-            val first = origins.firstOrNull() ?: return this
-            return OpenCodePairingLink(first, code, origins.drop(1), name)
+    /**
+     * The deduplicated origins redemption will contact. Remote pairing omits loopback addresses
+     * whenever a non-loopback one is present; local same-device pairing keeps loopback and tries
+     * it first. Deduplicated by (scheme, host, effective port).
+     */
+    fun redeemOrigins(local: Boolean = false): List<String> {
+        val candidates = if (local) {
+            // Same-device: try loopback first, then LAN/tailnet on this device; never a relay/internet tunnel.
+            val localOnly = candidateOrigins.filter { OpenCodeServer.isLoopback(it) || ConnectionRoute.of(it).isDirect }
+            val loopback = localOnly.filter { OpenCodeServer.isLoopback(it) }
+            val other = localOnly.filterNot { OpenCodeServer.isLoopback(it) }
+            // A remote-only code (a tunnel) stays remote even when the Local Pair flow asked.
+            (loopback + other).ifEmpty { candidateOrigins }
+        } else {
+            val reachable = candidateOrigins.filter { !OpenCodeServer.isLoopback(it) }
+            reachable.ifEmpty { candidateOrigins }
         }
+        val seen = HashSet<String>()
+        return candidates.filter { seen.add(originDedupKey(it)) }
+    }
+
+    val redeemOrigins: List<String> get() = redeemOrigins(local = false)
+
+    /** A copy restricted to redemption origins, so confirmation and redemption use the same list. */
+    fun normalizedForRedemption(local: Boolean = false): OpenCodePairingLink {
+        val origins = redeemOrigins(local)
+        val first = origins.firstOrNull() ?: return this
+        return OpenCodePairingLink(first, code, origins.drop(1), name)
+    }
+
+    val normalizedForRedemption: OpenCodePairingLink get() = normalizedForRedemption(local = false)
 
     /** The unauthenticated server descriptor for this link's reachable addresses. */
-    val server: OpenCodeServer
-        get() {
-            val candidates = redeemOrigins
-            return OpenCodeServer(url = candidates[0], username = "opencode", password = "", alternateURLs = candidates.drop(1), name = name)
-        }
+    fun server(local: Boolean = false): OpenCodeServer {
+        val candidates = redeemOrigins(local)
+        return OpenCodeServer(url = candidates[0], username = "opencode", password = "", alternateURLs = candidates.drop(1), name = name)
+    }
+
+    val server: OpenCodeServer get() = server(local = false)
 
     /** Every saved server entry this pairing link would replace. */
     fun replacedServers(savedServers: List<OpenCodeServer>): List<OpenCodeServer> {

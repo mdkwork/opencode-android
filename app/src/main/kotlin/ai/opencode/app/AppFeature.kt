@@ -125,6 +125,10 @@ class AppFeature : Reducer<AppFeature.State, AppFeature.Action> {
         /** The pairing code's own addresses, preferred over the others (`OpenCodeServer.preferredURLs`). */
         val preferredURLs: List<String> = emptyList(),
         val isScanningPairingCode: Boolean = false,
+        /** The next scanned or pasted code pairs with a server on this same device (Termux). */
+        val isLocalPairing: Boolean = false,
+        /** The Local Pair dialog, offering Scan Code or Paste Code. */
+        val isLocalPairPromptShown: Boolean = false,
         val pendingPairing: PendingPairing? = null,
         val ignoredPendingPairingCount: Int = 0,
         val pairingError: String? = null,
@@ -392,6 +396,8 @@ class AppFeature : Reducer<AppFeature.State, AppFeature.Action> {
         val pairing: PairingArrival? = null,
         /** Server Flow: a drawer switch, which goes back to the Home it left on failure. */
         val switchesBack: Boolean = false,
+        /** Redeeming a Local Pair code, so an unreachable server says it wasn't found on this device. */
+        val local: Boolean = false,
     )
 
     /** Safe to display or copy: no full URL, credentials, or raw network payload. */
@@ -492,6 +498,11 @@ class AppFeature : Reducer<AppFeature.State, AppFeature.Action> {
         data object ScanPairingCodeTapped : Action
         data object ScannerDismissed : Action
         data object PastePairingCodeTapped : Action
+        /** Local Pair, for a server on this same device: the dialog's two ways in. */
+        data object LocalPairTapped : Action
+        data object LocalPairPromptDismissed : Action
+        data object LocalPairScanTapped : Action
+        data object LocalPairPasteTapped : Action
         data class PairingCodeScanned(val text: String) : Action
         data class PairingURLOpened(val url: String) : Action
         data class PairingConfirmed(val id: String) : Action
@@ -666,13 +677,19 @@ class AppFeature : Reducer<AppFeature.State, AppFeature.Action> {
         is Action.ServerTapped -> selectServer(action.server, state)
         Action.ReturnToServerTapped -> state.returnServer?.let { selectServer(it, state) } ?: Reduced(state)
         is Action.ServerDeleted -> serverDeleted(state, action.server)
-        Action.ScanPairingCodeTapped -> cancelConnection(beginScanningPairingCode(state.copy(pasteError = null)))
+        Action.ScanPairingCodeTapped -> cancelConnection(beginScanningPairingCode(state.copy(pasteError = null, isLocalPairing = false)))
         Action.ScannerDismissed -> {
             val next = state.copy(isScanningPairingCode = false)
             // Opened over Home, there's no attempt to cancel and Home carries on.
             if (next.home != null) Reduced(next) else cancelConnection(next)
         }
-        Action.PastePairingCodeTapped -> pastePairingCode(state)
+        Action.PastePairingCodeTapped -> pastePairingCode(state.copy(isLocalPairing = false))
+        Action.LocalPairTapped -> Reduced(state.copy(isLocalPairPromptShown = true))
+        Action.LocalPairPromptDismissed -> Reduced(state.copy(isLocalPairPromptShown = false))
+        Action.LocalPairScanTapped -> cancelConnection(
+            beginScanningPairingCode(state.copy(pasteError = null, isLocalPairing = true, isLocalPairPromptShown = false)),
+        )
+        Action.LocalPairPasteTapped -> pastePairingCode(state.copy(isLocalPairing = true, isLocalPairPromptShown = false))
         is Action.PairingCodeScanned -> pairingCodeScanned(state, action.text)
         is Action.PairingURLOpened -> {
             LaunchBloomController.completeColdLaunch()
@@ -958,11 +975,12 @@ class AppFeature : Reducer<AppFeature.State, AppFeature.Action> {
             ),
         )
         val haptics = dependency(HapticsClient)
-        return validatePairing(text).fold(
+        return validatePairing(text, local = state.isLocalPairing).fold(
             onSuccess = { link ->
                 // The code was read; `success` waits for the pairing to land.
+                val useLocal = link.isLoopback || (state.isLocalPairing && link.prefersLocal)
                 if (tap) haptics.play(Haptic.tap)
-                redeem(if (naming != null) link.copy(name = naming) else link, next)
+                redeem(if (naming != null) link.copy(name = naming) else link, next.copy(isLocalPairing = useLocal), local = useLocal)
             },
             onFailure = { error ->
                 haptics.play(Haptic.error)
@@ -978,10 +996,11 @@ class AppFeature : Reducer<AppFeature.State, AppFeature.Action> {
         if (attempt?.id != action.attemptID || state.connection != State.Connection.Pairing) return Reduced(state)
         val server = action.result.getOrElse { error ->
             val clientError = error as? OpenCodeClientError ?: OpenCodeClientError(OpenCodeClientError.UNREACHABLE_MESSAGE)
+            val message = if (attempt.local && clientError.statusCode == null) localPairNotFoundMessage else clientError.message
             return Reduced(
                 state.copy(
                     connectionAttempt = null,
-                    connection = failed(clientError, attempt.server, FailureContext.of(attempt.server, FailureContext.Phase.Pair, action.attemptID, clientError.connectionFailures)),
+                    connection = failed(clientError.copy(message = message), attempt.server, FailureContext.of(attempt.server, FailureContext.Phase.Pair, action.attemptID, clientError.connectionFailures)),
                 ),
             )
         }

@@ -34,7 +34,8 @@ internal suspend fun requestHealth(server: OpenCodeServer) {
 internal suspend fun requestRedeemPairing(link: OpenCodePairingLink): OpenCodeServer {
     // Which address the phone can reach depends on its network, so every listed one is
     // tried at once. The code is single-use: at most one redemption succeeds.
-    val candidates = link.redeemOrigins
+    // The link arrives narrowed to the addresses this pairing may use (loopback first for Local Pair).
+    val candidates = link.candidateOrigins
     val outcome: Result<OpenCodeServer> = coroutineScope {
         val results = Channel<Result<OpenCodeServer>>(Channel.UNLIMITED)
         for (origin in candidates) {
@@ -74,17 +75,19 @@ internal suspend fun requestRedeemPairing(link: OpenCodePairingLink): OpenCodeSe
     // The code's own addresses are preferred: one `opencode pair --url` named is used whenever
     // it answers, even when the tunnel the server also reports answers sooner.
     val preferred = usableAddresses(candidates)
-    val alternates = usableAddresses(candidates + reported).filter { it != server.url }
+    // The server reporting its own loopback doesn't make it reachable from this phone; the code's
+    // loopback (Local Pair) does, and `candidates` already holds it.
+    val alternates = usableAddresses(candidates + reported.filterNot { OpenCodeServer.isLoopback(it) }).filter { it != server.url }
     return server.copy(alternateURLs = alternates, preferredURLs = preferred)
 }
 
-/** Addresses without a trailing slash, loopback or anything that isn't an HTTP(S) address, deduplicated. */
+/** Addresses without a trailing slash or anything that isn't an HTTP(S) address, deduplicated.
+ * Loopback is kept: a Local Pair code can name this device's own server. */
 private fun usableAddresses(addresses: List<String>): List<String> {
     val seen = hashSetOf<String>()
     val usable = mutableListOf<String>()
     for (address in addresses) {
         val trimmed = address.trim('/')
-        if (OpenCodeServer.isLoopback(trimmed)) continue
         if (OpenCodeServer(url = trimmed, username = "", password = "").endpoint("/") == null) continue
         if (seen.add(trimmed)) usable += trimmed
     }

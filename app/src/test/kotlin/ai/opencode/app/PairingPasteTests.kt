@@ -4,6 +4,7 @@ import ai.opencode.core.dependencies.PasteboardClient
 import ai.opencode.core.testing.TestIsolationRule
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
@@ -27,9 +28,8 @@ class PairingPasteTests {
         assertNull(store.state.errorMessage)
         clipboard.set("hello")
         store.send(AppFeature.Action.PastePairingCodeTapped) { it.copy(pasteError = "That isn’t a pairing link") }
-        clipboard.set("http://127.0.0.1:4096/auth/connect/abc")
-        store.send(AppFeature.Action.PastePairingCodeTapped) { it.copy(pasteError = loopbackPairingMessage) }
-        assertNull(store.state.errorMessage)
+        // Local Pair codes on loopback are accepted, not refused.
+        assertNull(pasteProblem("http://127.0.0.1:4096/auth/connect/abc"))
         store.send(AppFeature.Action.ScanPairingCodeTapped) { it.copy(pasteError = null, isScanningPairingCode = true) }
         store.finish()
         effects.skipInFlightEffects()
@@ -42,5 +42,17 @@ class PairingPasteTests {
         assertNull(pasteProblem(link.take(50) + "\n" + link.drop(50)))
         assertNull(pasteProblem("\n  Open a link to connect. Links work once and expire in 5 minutes.\n\n  $link\n\n"))
         assertEquals("That isn’t a pairing link", pasteProblem("see https://example.com/docs."))
+    }
+
+    /** A remote link stays remote when the Local Pair flow is what pasted it. */
+    @Test
+    fun remoteLinkStaysRemoteAfterLocalPairing() {
+        val remote = "https://abcdefghijklmnop.opentunnel.xyz/auth/connect/Ab3_x-9QAb3_x-9QAb3_x-"
+        val link = validatePairing(remote, local = true).getOrThrow()
+        assertFalse(link.isLoopback)
+        assertFalse(link.prefersLocal)
+        assertEquals("https://abcdefghijklmnop.opentunnel.xyz", link.origin)
+        assertEquals(listOf("https://abcdefghijklmnop.opentunnel.xyz"), link.redeemOrigins)
+        assertEquals("https://abcdefghijklmnop.opentunnel.xyz", link.server.url)
     }
 }
